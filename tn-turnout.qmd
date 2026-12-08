@@ -1,0 +1,521 @@
+---
+title: "TN Voter Turnout"
+format: html
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+Voter turnout measures the percentage of registered voters who cast ballots in an election. For example, if there are 100 registered voters in a county and 67 of them cast votes in an election then the voter turnout percentage is 67% (67/100=0.67).
+
+The following report uses voter turnout data obtained from the Tennessee Secretary of State's office found [here](https://sos.tn.gov/elections/statistics).
+
+## Tennessee & County Voter Turnout Rates (1994 to Present)
+
+### In-Person Voting
+
+The following line graph shows voter turnout at the state and county levels. Election dates are shown on the horizontal axis and voter turnout (measured as a %) on the vertical axis. Select a county and election type from the dropdown filters to adjust the results.
+
+The yellow line shows the voter turnout for all registered voters in the state of Tennessee. The dark purple line shows only voter turnout for the selected county. County voter turnout is better than state turnout whenever the purple line appears higher than the yellow line.
+
+The yellow-shaded area surrounding these two lines represents the maximum and minimum turnout percentages for that election date, that is, the percentages of the counties with the greatest and least turnout.
+
+```{r}
+#| echo: false
+#| message: false
+
+library(readxl)
+library(dplyr)
+library(ggplot2)
+library(scales)
+library(viridis)
+library(htmltools)
+library(jsonlite)
+
+# 1. Load and prepare your dataset
+state_percentage <- read_xlsx("data/TN Voter Turnout.xlsx", sheet = 1) %>%
+  mutate(
+    `Election Date` = as.character(`Election Date`),
+    `Election Type` = as.character(`Election Type`)
+  ) %>%
+  group_by(`Election Date`, `Election Type`) %>%
+  mutate(
+    `State Turnout` = sum(`Votes Cast`, na.rm = TRUE) / sum(`Registered Voters`, na.rm = TRUE),
+    `State Early & Absentee Voter Turnout` = (sum(`Early Voters`, na.rm = TRUE) + sum(`Absentee Voters`, na.rm = TRUE)) / sum(`Registered Voters`, na.rm = TRUE),
+    `Min Turnout` = min(`Voter Turnout`, na.rm = TRUE),
+    `Max Turnout` = max(`Voter Turnout`, na.rm = TRUE),
+    `Early & Absentee Min` = min(`% Early & Absentee`, na.rm = TRUE),
+    `Early % Absentee Max` = max(`% Early & Absentee`, na.rm = TRUE)
+  ) %>%
+  ungroup()
+
+# 2. Function that builds your exact ggplot2 visual and returns raw SVG markup
+render_turnout_svg <- function(county_name, election_type) {
+  test_data <- state_percentage %>%
+    filter(County == county_name, `Election Type` == election_type) %>%
+    ungroup()
+  
+  p <- ggplot(test_data, aes(x = `Election Date`)) +
+    # 1. Add the shaded min/max ribbon in the background
+    geom_ribbon(
+      aes(ymin = `Min Turnout`, ymax = `Max Turnout`, fill = "Turnout Range", group = 1),
+      alpha = 0.15
+    ) +
+    # 2. Create lines & points on top of the ribbon
+    geom_line(aes(y = `State Turnout`, color = "TN", group = 1), linewidth = 0.5) +
+    geom_line(aes(y = `Voter Turnout`, color = county_name, group = 1), linewidth = 0.5) +
+    geom_point(aes(y = `State Turnout`, color = "TN"), size = 1.5) +
+    geom_point(aes(y = `Voter Turnout`, color = county_name), size = 1.5) +
+    # 3. Adjust axis to display from 0% to 100%
+    scale_y_continuous(labels = scales::percent_format(accuracy = 0.1)) +
+    coord_cartesian(ylim = c(0, 1)) +
+    # 4. Colors, fills, and titles
+    scale_color_viridis(discrete = TRUE, name = NULL) +
+    scale_fill_manual(values = c("Turnout Range" = "darkturquoise"), name = NULL) +
+    theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1)) +
+    ggtitle(paste0("Tennessee State and ", county_name, " County Voter Turnout (", election_type, ")")) +
+    ylab("Voter Turnout Percent")
+  
+  # Render to a temporary SVG file using base R's built-in svg() device
+  tmp <- tempfile(fileext = ".svg")
+  svg(tmp, width = 8, height = 4.5)
+  print(p)
+  dev.off()
+  on.exit(unlink(tmp), add = TRUE)
+  
+  svg_text <- paste(readLines(tmp, warn = FALSE), collapse = "\n")
+  # Make the SVG responsive so it scales cleanly inside its container
+  sub("<svg ", "<svg style='width:100%; height:auto; display:block;' ", svg_text)
+}
+
+# 3. Pre-render every valid County + Election Type combination into a lookup map
+combos <- state_percentage %>%
+  distinct(County, `Election Type`) %>%
+  arrange(County, `Election Type`) %>%
+  rowwise() %>%
+  mutate(
+    key = paste(County, `Election Type`, sep = "|||"),
+    svg_markup = render_turnout_svg(County, `Election Type`)
+  ) %>%
+  ungroup()
+
+plot_map <- setNames(as.list(combos$svg_markup), combos$key)
+
+payload_json <- toJSON(
+  list(
+    counties = sort(unique(combos$County)),
+    types = sort(unique(combos$`Election Type`)),
+    plots = plot_map
+  ),
+  auto_unbox = TRUE
+)
+
+# 4. Render external filter controls (matching second block's exact font sizes & layout) + visual container
+browsable(
+  tagList(
+    tags$script(HTML(paste0("const turnoutPlots = ", payload_json, ";"))),
+    
+    # External Filter Bar
+    tags$div(
+      style = "display: flex; flex-wrap: wrap; gap: 16px; align-items: center; background: #f8f9fa; padding: 10px 14px; border: 1px solid #ddd; border-radius: 6px; margin-bottom: 10px; font-family: sans-serif;",
+      tags$div(
+        tags$label(`for` = "line-county-select", style = "font-weight: bold; margin-right: 6px; font-size: 13px;", "County:"),
+        tags$select(id = "line-county-select", style = "padding: 4px 8px; font-size: 13px;")
+      ),
+      tags$div(
+        tags$label(`for` = "line-type-select", style = "font-weight: bold; margin-right: 6px; font-size: 13px;", "Election Type:"),
+        tags$select(id = "line-type-select", style = "padding: 4px 8px; font-size: 13px;")
+      )
+    ),
+    
+    # Visual Container
+    tags$div(
+      id = "ggplot-container",
+      style = "width: 100%; border: 1px solid #eee; border-radius: 6px; padding: 8px; background: #fff;"
+    ),
+    
+    # JavaScript Switcher
+    tags$script(HTML("
+      function initTurnoutSwitcher() {
+        const countySelect = document.getElementById('line-county-select');
+        const typeSelect = document.getElementById('line-type-select');
+        const container = document.getElementById('ggplot-container');
+
+        const defaultCounty = turnoutPlots.counties.includes('Rutherford') ? 'Rutherford' : turnoutPlots.counties[0];
+        turnoutPlots.counties.forEach(c => {
+          countySelect.add(new Option(c, c, c === defaultCounty, c === defaultCounty));
+        });
+
+        const defaultType = turnoutPlots.types.includes('General') ? 'General' : turnoutPlots.types[0];
+        turnoutPlots.types.forEach(t => {
+          typeSelect.add(new Option(t, t, t === defaultType, t === defaultType));
+        });
+
+        function renderSelectedPlot() {
+          const key = countySelect.value + '|||' + typeSelect.value;
+          const svg = turnoutPlots.plots[key];
+          if (svg) {
+            container.innerHTML = svg;
+          } else {
+            container.innerHTML = '<p style=\"padding: 20px; color: #666; font-family: sans-serif; font-size: 13px;\">No data available for this County and Election Type combination.</p>';
+          }
+        }
+
+        countySelect.addEventListener('change', renderSelectedPlot);
+        typeSelect.addEventListener('change', renderSelectedPlot);
+        renderSelectedPlot();
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initTurnoutSwitcher);
+      } else {
+        initTurnoutSwitcher();
+      }
+    "))
+  )
+)
+```
+
+### Early & Absentee Voting
+
+The following line graph shows the percentage of registered voters who cast early or absentee ballots.
+
+```{r}
+#| echo: false
+#| message: false
+
+library(readxl)
+library(dplyr)
+library(ggplot2)
+library(scales)
+library(viridis)
+library(htmltools)
+library(jsonlite)
+library(stringr)
+
+# 1. Load and prepare your dataset
+early_data <- read_xlsx("data/TN Voter Turnout.xlsx", sheet = 1) %>%
+  mutate(
+    `Election Date` = as.character(`Election Date`),
+    `Election Type` = as.character(`Election Type`)
+  ) %>%
+  group_by(`Election Date`, `Election Type`, County) %>%
+  mutate(
+    county_early = (sum(`Early Voters`, na.rm = TRUE) + sum(`Absentee Voters`, na.rm = TRUE)) / sum(`Registered Voters`, na.rm = TRUE)
+  ) %>%
+  ungroup() %>%
+  group_by(`Election Date`, `Election Type`) %>%
+  mutate(
+    `State Early & Absentee Voter Turnout` = (sum(`Early Voters`, na.rm = TRUE) + sum(`Absentee Voters`, na.rm = TRUE)) / sum(`Registered Voters`, na.rm = TRUE),
+    `Early Min` = min(county_early, na.rm = TRUE),
+    `Early Max` = max(county_early, na.rm = TRUE)
+  ) %>%
+  ungroup()
+
+# 2. Function that builds your exact ggplot2 visual and returns an isolated SVG data URI
+render_early_turnout_svg <- function(county_name, election_type) {
+  test_data <- early_data %>%
+    filter(County == county_name, `Election Type` == election_type) %>%
+    ungroup()
+  
+  wrapped_title <- str_wrap(
+    paste0("Tennessee State and ", county_name, " County Early & Absentee Voter Turnout (", election_type, ")"),
+    width = 55
+  )
+  
+  p <- ggplot(test_data, aes(x = `Election Date`)) +
+    geom_ribbon(
+      aes(ymin = `Early Min`, ymax = `Early Max`, fill = "Turnout Range", group = 1),
+      alpha = 0.15
+    ) +
+    geom_line(aes(y = `State Early & Absentee Voter Turnout`, color = "TN", group = 1), linewidth = 0.5) +
+    geom_line(aes(y = county_early, color = county_name, group = 1), linewidth = 0.5) +
+    geom_point(aes(y = `State Early & Absentee Voter Turnout`, color = "TN"), size = 1.5) +
+    geom_point(aes(y = county_early, color = county_name), size = 1.5) +
+    scale_y_continuous(labels = scales::percent_format(accuracy = 0.1)) +
+    coord_cartesian(ylim = c(0, 1)) +
+    scale_color_viridis(discrete = TRUE, name = NULL) +
+    scale_fill_manual(values = c("Turnout Range" = "darkturquoise"), name = NULL) +
+    theme(
+      axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1),
+      plot.title = element_text(lineheight = 1.15)
+    ) +
+    ggtitle(wrapped_title) +
+    ylab("Early & Absentee Turnout")
+  
+  tmp <- tempfile(fileext = ".svg")
+  svg(tmp, width = 8, height = 4.5)
+  print(p)
+  dev.off()
+  on.exit(unlink(tmp), add = TRUE)
+  
+  svg_text <- paste(readLines(tmp, warn = FALSE), collapse = "\n")
+  
+  # Encode as a self-contained data URI so SVG glyph IDs never collide with other charts
+  paste0("data:image/svg+xml;utf8,", URLencode(svg_text, reserved = TRUE))
+}
+
+# 3. Pre-render every valid County + Election Type combination into a lookup map
+early_combos <- early_data %>%
+  distinct(County, `Election Type`) %>%
+  arrange(County, `Election Type`) %>%
+  rowwise() %>%
+  mutate(
+    key = paste(County, `Election Type`, sep = "|||"),
+    svg_uri = render_early_turnout_svg(County, `Election Type`)
+  ) %>%
+  ungroup()
+
+early_plot_map <- setNames(as.list(early_combos$svg_uri), early_combos$key)
+
+early_payload_json <- toJSON(
+  list(
+    counties = sort(unique(early_combos$County)),
+    types = sort(unique(early_combos$`Election Type`)),
+    plots = early_plot_map
+  ),
+  auto_unbox = TRUE
+)
+
+# 4. Render external filter controls + visual container
+browsable(
+  tagList(
+    tags$script(HTML(paste0("const earlyTurnoutPlots = ", early_payload_json, ";"))),
+    
+    # External Filter Bar
+    tags$div(
+      style = "display: flex; flex-wrap: wrap; gap: 16px; align-items: center; background: #f8f9fa; padding: 10px 14px; border: 1px solid #ddd; border-radius: 6px; margin-bottom: 10px; font-family: sans-serif;",
+      tags$div(
+        tags$label(`for` = "early-county-select", style = "font-weight: bold; margin-right: 6px; font-size: 13px;", "County:"),
+        tags$select(id = "early-county-select", style = "padding: 4px 8px; font-size: 13px;")
+      ),
+      tags$div(
+        tags$label(`for` = "early-type-select", style = "font-weight: bold; margin-right: 6px; font-size: 13px;", "Election Type:"),
+        tags$select(id = "early-type-select", style = "padding: 4px 8px; font-size: 13px;")
+      )
+    ),
+    
+    # Visual Container
+    tags$div(
+      id = "early-ggplot-container",
+      style = "width: 100%; border: 1px solid #eee; border-radius: 6px; padding: 8px; background: #fff;"
+    ),
+    
+    # JavaScript Switcher
+    tags$script(HTML("
+      function initEarlyTurnoutSwitcher() {
+        const countySelect = document.getElementById('early-county-select');
+        const typeSelect = document.getElementById('early-type-select');
+        const container = document.getElementById('early-ggplot-container');
+
+        const defaultCounty = earlyTurnoutPlots.counties.includes('Rutherford') ? 'Rutherford' : earlyTurnoutPlots.counties[0];
+        earlyTurnoutPlots.counties.forEach(c => {
+          countySelect.add(new Option(c, c, c === defaultCounty, c === defaultCounty));
+        });
+
+        const defaultType = earlyTurnoutPlots.types.includes('General') ? 'General' : earlyTurnoutPlots.types[0];
+        earlyTurnoutPlots.types.forEach(t => {
+          typeSelect.add(new Option(t, t, t === defaultType, t === defaultType));
+        });
+
+        function renderSelectedPlot() {
+          const key = countySelect.value + '|||' + typeSelect.value;
+          const svgUri = earlyTurnoutPlots.plots[key];
+          if (svgUri) {
+            container.innerHTML = '<img src=\"' + svgUri + '\" style=\"width:100%; height:auto; display:block;\" alt=\"Early and Absentee Voter Turnout Chart\" />';
+          } else {
+            container.innerHTML = '<p style=\"padding: 20px; color: #666; font-family: sans-serif; font-size: 13px;\">No data available for this County and Election Type combination.</p>';
+          }
+        }
+
+        countySelect.addEventListener('change', renderSelectedPlot);
+        typeSelect.addEventListener('change', renderSelectedPlot);
+        renderSelectedPlot();
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initEarlyTurnoutSwitcher);
+      } else {
+        initEarlyTurnoutSwitcher();
+      }
+    "))
+  )
+)
+```
+
+## Mapping County Voter Turnout Rates
+
+The following heat map shows the voter percentage by county. Counties in yellow indicate less voter participation than those in blue.
+
+Using the dropdown filters, users can select an election type (General, Primary, or Presidential Preference) and an election date to view voter turnout by county.
+
+```{r}
+library(readxl)
+library(tidyverse)
+library(tigris)
+library(sf)
+library(leaflet)
+library(htmlwidgets)
+library(htmltools)
+library(jsonlite)
+library(ggplot2)
+
+options(tigris_use_cache = TRUE)
+
+# 1. Load & transform county geometries to WGS84
+tn_counties <- counties(state = "TN", cb = TRUE) %>%
+  st_transform(4326) %>%
+  transmute(County = NAME, geometry)
+
+# 2. Load turnout data and create unique group keys
+turnout <- read_xlsx("data/TN Voter Turnout.xlsx", sheet = 1) %>%
+  mutate(
+    `Election Date` = as.character(`Election Date`),
+    `Election Type` = as.character(`Election Type`),
+    Group_ID = paste(`Election Type`, `Election Date`, sep = "|||")
+  ) %>%
+  left_join(tn_counties, by = "County") %>%
+  st_as_sf()
+
+# 3. Build lookup mapping: Election Type -> available Election Dates
+type_date_map <- turnout %>%
+  st_drop_geometry() %>%
+  distinct(`Election Type`, `Election Date`) %>%
+  group_by(`Election Type`) %>%
+  summarise(dates = list(unique(`Election Date`)), .groups = "drop")
+
+type_date_list <- setNames(type_date_map$dates, type_date_map$`Election Type`)
+type_date_json <- toJSON(type_date_list, auto_unbox = FALSE)
+
+# 4. Color palette matching your Shiny app
+pal <- colorNumeric(
+  palette = viridisLite::cividis(100, direction = -1),
+  domain = c(0, 1)
+)
+
+# 5. Add each Type + Date combination as a Leaflet layer group
+m <- leaflet(height = 265)
+
+unique_groups <- unique(turnout$Group_ID)
+
+for (grp in unique_groups) {
+  sub_df <- turnout %>% filter(Group_ID == grp)
+  
+  m <- m %>%
+    addPolygons(
+      data = sub_df,
+      group = grp,
+      fillColor = ~pal(`Voter Turnout`),
+      fillOpacity = 0.85,
+      color = "white",
+      weight = 1,
+      label = ~paste0(County, ": ", scales::percent(`Voter Turnout`, accuracy = 0.1)),
+      highlightOptions = highlightOptions(weight = 3, color = "#333", bringToFront = TRUE)
+    )
+}
+
+# 6. Build HTML for two cascading dropdowns (placed above the map)
+election_types <- names(type_date_list)
+first_type <- election_types[1]
+first_dates <- type_date_list[[first_type]]
+first_group <- paste(first_type, first_dates[1], sep = "|||")
+
+type_options <- paste0(
+  '<option value="', election_types, '">', election_types, '</option>',
+  collapse = ""
+)
+
+date_options <- paste0(
+  '<option value="', first_dates, '">', first_dates, '</option>',
+  collapse = ""
+)
+
+external_controls <- HTML(paste0(
+  '<div style="display: flex; gap: 16px; align-items: center; background: #f8f9fa; padding: 10px 14px; border: 1px solid #ddd; border-radius: 6px; margin-bottom: 10px; font-family: sans-serif;">',
+    '<div>',
+      '<label for="type-select" style="font-weight: bold; margin-right: 6px; font-size: 13px;">Election Type:</label>',
+      '<select id="type-select" style="padding: 4px 8px; font-size: 13px;">',
+        type_options,
+      '</select>',
+    '</div>',
+    '<div>',
+      '<label for="date-select" style="font-weight: bold; margin-right: 6px; font-size: 13px;">Election Date:</label>',
+      '<select id="date-select" style="padding: 4px 8px; font-size: 13px;">',
+        date_options,
+      '</select>',
+    '</div>',
+  '</div>'
+))
+
+# 6b. Build HTML for horizontal legend (placed underneath the map)
+# Sample colors from your exact palette function so the CSS gradient matches 100%
+grad_colors <- paste(pal(seq(0, 1, length.out = 20)), collapse = ", ")
+
+external_legend <- HTML(paste0(
+  '<div style="display: flex; flex-direction: column; align-items: center; background: #f8f9fa; padding: 10px 14px; border: 1px solid #ddd; border-radius: 6px; margin-top: 10px; font-family: sans-serif;">',
+    '<div style="font-weight: bold; font-size: 13px; margin-bottom: 6px;">Voter Turnout</div>',
+    '<div style="width: 280px; height: 14px; border-radius: 3px; border: 1px solid #ccc; background: linear-gradient(to right, ', grad_colors, ');"></div>',
+    '<div style="width: 280px; display: flex; justify-content: space-between; font-size: 11px; color: #333; margin-top: 4px;">',
+      '<span>0%</span>',
+      '<span>25%</span>',
+      '<span>50%</span>',
+      '<span>75%</span>',
+      '<span>100%</span>',
+    '</div>',
+  '</div>'
+))
+
+# 7. Render map, hide inactive layers, and wire up cascading dropdown logic
+js_code <- sprintf("
+  function(el, x) {
+    var map = this;
+    var typeDateMap = %s;
+    var allGroups = %s;
+    
+    var typeSelect = document.getElementById('type-select');
+    var dateSelect = document.getElementById('date-select');
+
+    function updateMapLayer() {
+      var activeKey = typeSelect.value + '|||' + dateSelect.value;
+      allGroups.forEach(function(grpName) {
+        var grp = map.layerManager.getLayerGroup(grpName);
+        if (grp) {
+          if (grpName === activeKey) {
+            map.addLayer(grp);
+          } else {
+            map.removeLayer(grp);
+          }
+        }
+      });
+    }
+
+    typeSelect.addEventListener('change', function() {
+      var dates = typeDateMap[this.value] || [];
+      dateSelect.innerHTML = '';
+      dates.forEach(function(d) {
+        var opt = document.createElement('option');
+        opt.value = d;
+        opt.textContent = d;
+        dateSelect.appendChild(opt);
+      });
+      updateMapLayer();
+    });
+
+    dateSelect.addEventListener('change', updateMapLayer);
+  }
+", type_date_json, toJSON(unique_groups))
+
+map_widget <- m %>%
+  hideGroup(setdiff(unique_groups, first_group)) %>%
+  onRender(js_code)
+
+# Combine top filters, map widget, and bottom horizontal legend
+browsable(
+  tagList(
+    external_controls,
+    map_widget,
+    external_legend
+  )
+)
+```

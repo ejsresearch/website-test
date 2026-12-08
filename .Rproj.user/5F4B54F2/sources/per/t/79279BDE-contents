@@ -1,0 +1,24 @@
+project:
+  type: website
+
+website:
+  sidebar:
+    style: "docked"
+    search: true
+    contents:
+      - text: "About"
+        href: index.qmd
+      - section: "Turnout, Registration, and Election Data"
+        contents:
+          - tn-turnout.qmd
+      - section: "Cliometrics"
+        contents:
+          - raw-code.qmd
+      - section: "Blog"
+      
+
+format:
+  html:
+    theme: cosmo
+    css: styles.css
+    toc: true

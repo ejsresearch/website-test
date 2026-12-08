@@ -1,0 +1,32 @@
+{
+    "id": "5C037061",
+    "path": "~/Code & Data/EJS Research Website/index.qmd",
+    "project_path": "index.qmd",
+    "type": "quarto_markdown",
+    "hash": "4185188788",
+    "contents": "",
+    "dirty": false,
+    "created": 1796090015674.0,
+    "source_on_save": false,
+    "relative_order": 2,
+    "properties": {
+        "rmdVisualMode": "true",
+        "rmdVisualWrapConfigured": "true",
+        "source_window_id": "",
+        "Source": "Source",
+        "docOutlineVisible": "1",
+        "rmdVisualCollapsedChunks": "",
+        "rmdVisualModeLocation": "39:0",
+        "cursorPosition": "0,0",
+        "scrollLine": "0",
+        "docOutlineSize": "110"
+    },
+    "folds": "",
+    "lastKnownWriteTime": 1796094631,
+    "encoding": "UTF-8",
+    "collab_server": "",
+    "source_window": "",
+    "last_content_update": 1796094631563,
+    "read_only": false,
+    "read_only_alternatives": []
+}
